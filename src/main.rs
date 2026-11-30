@@ -136,6 +136,11 @@ use Tienda::{Inventario, Producto, Describible};
 use std::io::{self,Write};
 
 use crate::{Comando::Vender, Tienda::ErrorTienda::{self, CantidadInvalida, NombreVacio, StockInsuficiente}};
+enum Accion {
+    Venta(String, i32),
+    Descontinuado(String, i32),
+    Renombrado(String, String),
+}
 #[derive(Debug)]
 enum Comando {
     Vender(String,i32),
@@ -147,7 +152,7 @@ impl Describible for Comando{
         match self{
             Comando::Vender(producto,stock )=>format!("Vender: {} unidades de {}", stock, producto),
             Comando::Descontinuar(producto)=>format!("Descontinuar: {}", producto),
-            Comando::Deshacer=>format!("Deshacer último cambio"),
+            Comando::Deshacer=>String::from("Deshacer último cambio"),
         }
     }
 }
@@ -182,12 +187,10 @@ fn mostrar(d: &dyn Describible){
     println!("-> {}", d.describir());
 }
 fn main() {
-    let mut inventario_lista:Vec<Producto>=Vec::new();
+    let inventario_lista:Vec<Producto>=Vec::new();
     let mut Inventario=Inventario::new(inventario_lista);
     let mut cola: VecDeque<Comando> = VecDeque::new();
-    let mut historial: Vec<(String, i32)> = Vec::new();
-    let mut binario=0;
-    let mut nombre_producto_nuevo:String=String::from("");
+    let mut historial: Vec<Accion> = Vec::new();
     loop{
         println!("+================================+");
         println!("|    SISTEMAS DE VENTAS RUST     |");
@@ -232,10 +235,11 @@ fn main() {
                                 println!("Error: no se ha registrado ningun producto al inventario.");
                             }
                             let nombre_producto_actual:String=entrada_nombres(); pausa();
+                            let mut nombre_producto_nuevo:String=String::from("");
                             nombre_producto_nuevo=entrada_nombres(); pausa();
                             match Inventario.cambiar_nombre(nombre_producto_actual.clone(), nombre_producto_nuevo.clone()){
                                 Ok(k)=>{println!("El nombre nuevo del producto es: {k}\nEl cambio ha sido un exito!"); pausa(); 
-                                historial.push((nombre_producto_actual.clone(),0)); binario=3;},
+                                historial.push(Accion::Renombrado(nombre_producto_actual, nombre_producto_nuevo));},
                                 Err(ErrorTienda::NoExiste)=>println!("Error: El producto ingresado, no existe"),
                                 Err(ErrorTienda::NombreVacio) => { println!("Error: El nuevo nombre no puede estar vacío"); pausa(); },
                                 Err(e) => { println!("Error inesperado: {:?}", e); pausa();}
@@ -283,7 +287,7 @@ fn main() {
                                     match Inventario.vender(&nombre, stock){
                                         Ok(k)=>{
                                             println!("Venta realizada correctamente.\nEl producto: {}, tiene {} unidades",&nombre, k);
-                                            historial.push((nombre,stock)); binario=1;
+                                            historial.push(Accion::Venta(nombre, stock));
                                             pausa();
                                         },
                                         Err(or)=>{mostrar(&or); pausa();},
@@ -293,44 +297,38 @@ fn main() {
                                     match Inventario.descontinuar(&nombre){
                                         Ok(k)=>{
                                             println!("El producto {}, se ha descontinuado de la tienda", k.obtener_nombre_producto());
-                                            historial.push((k.obtener_nombre_producto(),k.obtener_stock())); binario=2; pausa();
+                                            historial.push(Accion::Descontinuado(k.obtener_nombre_producto(),k.obtener_stock())); pausa();
                                         },
                                         Err(or)=>{mostrar(&or); pausa();},    
                                     }
                                 }
                                 Comando::Deshacer=>{
-                                 match historial.pop(){
-                                    Some(cambio)=>{
-                                        if binario==1{
-                                            let nombre_producto1:&str=&cambio.0;
-                                            let stock_producto1=cambio.1;
-                                            Inventario.reponer(nombre_producto1, stock_producto1);
-                                            println!("Se ha repuesto el stock al producto: {}, ahora tiene {} unidades.",nombre_producto1,stock_producto1);
-                                            pausa();
-                                        }
-                                        if binario==2{
-                                            let nombre_producto2:&str=&cambio.0;
-                                            nombre_producto2.to_string();
-                                            let stock_producto2=cambio.1;
-                                            if let Ok(p)=Producto::new(nombre_producto2.to_string(), stock_producto2){
+                                    match historial.pop() {
+                                        Some(Accion::Venta(nombre, cantidad)) => {
+                                            match Inventario.reponer(&nombre, cantidad) {
+                                                 Ok(stock_actual) => println!("Venta revertida. {} ahora tiene {} unidades.", nombre, stock_actual),
+                                                 Err(e) => mostrar(&e),
+                                                }
+                                            }
+                                        Some(Accion::Descontinuado(nombre, stock)) => {
+                                            if let Ok(p)=Producto::new(nombre.clone(), stock){
                                                 Inventario.agregar_productos(p);
-                                                println!("El producto: {nombre_producto2}, ha sido implementado nuevamente al inventario.");
+                                                println!("El producto: {}, ha sido implementado nuevamente al inventario.",nombre);
                                                 pausa();
                                             }
                                         }
-                                        if binario==3{
-                                            let nombre_antiguo=&cambio.0;
-                                            match Inventario.cambiar_nombre(nombre_producto_nuevo.clone(), nombre_antiguo.to_string()){
+                                        Some(Accion::Renombrado(nombre_viejo, nombre_nuevo)) => {
+                                            match Inventario.cambiar_nombre(nombre_nuevo, nombre_viejo){
                                                 Ok(k)=>{println!("El nombre nuevo del producto es: {k}\nEl cambio ha sido revertido!"); pausa(); },
                                                 Err(ErrorTienda::NoExiste)=>println!("Error: El producto ingresado, no existe"),
                                                 Err(ErrorTienda::NombreVacio) => { println!("Error: El nuevo nombre no puede estar vacío"); pausa(); },
                                                 Err(e) => { println!("Error inesperado: {:?}", e); pausa();}
                                             }
                                         }
-                                    },
+                                    
                                     None=>{
                                         println!("No se ha hecho ningún cambio en el inventario del sistema.");
-                                    },
+                                    }
                                  }   
                                 }
                             }
@@ -358,7 +356,7 @@ fn main() {
                 if Inventario.obtener_productos().is_empty(){
                     println!("Error: no se ha registrado ningún producto al iventario"); pausa();
                 }
-                let mut inventario_lista=Inventario.obtener_productos();
+                let inventario_lista=Inventario.obtener_productos();
                 for p in inventario_lista{
                     mostrar(p);
                 }
